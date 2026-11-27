@@ -43,13 +43,28 @@ final class Climate {
         int drvOpt = -1, astOpt = -1, rlOpt = -1, rrOpt = -1;
 
         /**
-         * Seat options as the stock ClimateManager reads them (USM *_Option): rear 1/2 = heat, 3/4 = vent, 5 = both;
-         * this car reports front 6/6 (heat and vent) and rear 1/1 (heat only).
+         * Seat options (USM *_Option, the same values as body control's *SeatHeatOption): 0 = nothing,
+         * 1 = heat with 2 levels (HEATER_ONLY_2STEP), 2 = heat with 3, 3/4 = vent with 2/3, 5/6 = heat and vent
+         * with 2/3. Seen on cars: 1, 2 and 6 (EV6 front 6, rear 1); 3 to 5 follow the pattern.
+         * -1 = not read (no service, or the call failed): a front seat then shows everything, as before.
          */
-        static boolean rearExists(int opt) { return opt >= 1 && opt <= 5; }
-        static boolean rearHeat(int opt) { return opt == 1 || opt == 2 || opt == 5; }
-        static boolean rearVent(int opt) { return opt == 3 || opt == 4 || opt == 5; }
+        static boolean seatExists(int opt) { return opt < 0 || (opt >= 1 && opt <= 6); }
+        static boolean seatHeat(int opt) { return opt < 0 || opt == 1 || opt == 2 || opt == 5 || opt == 6; }
+        static boolean seatVent(int opt) { return opt < 0 || (opt >= 3 && opt <= 6); }
+        /** Levels the seat has: 2 for the *_2STEP options (1, 3, 5), else 3. */
+        static int seatSteps(int opt) { return opt == 1 || opt == 3 || opt == 5 ? 2 : 3; }
+
+        /** Rear seats only show when the car reports them (an unread option counts as none). */
+        static boolean rearExists(int opt) { return opt >= 1 && opt <= 6; }
+        static boolean rearHeat(int opt) { return rearExists(opt) && seatHeat(opt); }
+        static boolean rearVent(int opt) { return rearExists(opt) && seatVent(opt); }
         boolean anyRear() { return rearExists(rlOpt) || rearExists(rrOpt); }
+
+        /** Option of seat 0 driver, 1 passenger, 2 rear left, 3 rear right. */
+        int opt(int seat) { return seat == 0 ? drvOpt : seat == 1 ? astOpt : seat == 2 ? rlOpt : rrOpt; }
+        boolean hasHeat(int seat) { return seatHeat(opt(seat)); }
+        boolean hasVent(int seat) { return seatVent(opt(seat)); }
+        int steps(int seat) { return seatSteps(opt(seat)); }
     }
 
     interface Source {

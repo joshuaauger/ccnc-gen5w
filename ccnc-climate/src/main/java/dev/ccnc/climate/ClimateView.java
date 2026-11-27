@@ -263,13 +263,20 @@ final class ClimateView extends View {
         else s.passengerTemp = v;
     }
 
-    /** Heat (toggle 02) and vent (toggle 03) for one seat, each 120 x 85 with three level bars on top. */
+    /**
+     * Heat (toggle 02) and vent (toggle 03) for one seat, each 120 x 85 with a level bar per step on top. Only the
+     * ones the seat has (its USM option); a seat with neither shows no buttons.
+     */
     private void seatButtons(Canvas c, final boolean driver) {
         final float x = (driver != rhd) ? 192.5f : 1607.5f;
-        seat(c, x, 244f + 115f, driver ? s.driverSeatHeat : s.passengerSeatHeat, true, driver);
-        seat(c, x, 244f + 230f, driver ? s.driverSeatVent : s.passengerSeatVent, false, driver);
+        int seat = driver ? 0 : 1;
+        if (s.hasHeat(seat)) seat(c, x, 244f + 115f, driver ? s.driverSeatHeat : s.passengerSeatHeat, true, driver);
+        if (s.hasVent(seat)) seat(c, x, 244f + 230f, driver ? s.driverSeatVent : s.passengerSeatVent, false, driver);
         if (driver && s.wheelAvail) wheel(c, x, 244f);
     }
+
+    /** Bars lit for a level (model levels 1..3; a 2-step seat uses 1 and 3) on a seat with {@code steps} levels. */
+    private static int shown(int level, int steps) { return steps == 2 ? (level >= 3 ? 2 : level > 0 ? 1 : 0) : level; }
 
     /** Steering-wheel warmer (ccNC clm_ic_toggle_01): one indicator bar, press toggles it. */
     private void wheel(Canvas c, float x, float y) {
@@ -302,12 +309,15 @@ final class ClimateView extends View {
         RectF b = box(x, y, 120f, 85f);
         String icon = "clm_ic_toggle_0" + (heat ? "2" : "3") + (level > 0 ? "_s" : "");
         img(c, icon, x + 25f, y + 15f, 70f, 255);
-        for (int i = 0; i < 3; i++) indicator(c, x + 16f + i * 32f, y + 10f, 24f, i < level, true);
+        final int steps = s.steps(driver ? 0 : 1);
+        float bw = steps == 2 ? 40f : 24f, pitch = steps == 2 ? 48f : 32f;
+        int lit = shown(level, steps);
+        for (int i = 0; i < steps; i++) indicator(c, x + 16f + i * pitch, y + 10f, bw, i < lit, true);
         hit(b, true, new Runnable() { @Override public void run() {
-            // Stock cycle (SeatHeatVentPopup): heat 8,7,6,2 / vent 5,4,3,2 on the SEAT_STATES values.
+            // Stock cycle (SeatHeatVentPopup): heat 8,7,6,2 / vent 5,4,3,2 on the SEAT_STATES values (8,6,2 / 5,3,2 with 2 steps).
             int cur = driver ? (s.driverSeatHeat > 0 ? Usm.stateOf(true, s.driverSeatHeat) : Usm.stateOf(false, s.driverSeatVent))
                     : (s.passengerSeatHeat > 0 ? Usm.stateOf(true, s.passengerSeatHeat) : Usm.stateOf(false, s.passengerSeatVent));
-            int nx = Usm.nextState(cur, heat);
+            int nx = Usm.nextState(cur, heat, steps);
             if (driver) { s.driverSeatHeat = Usm.heatLevel(nx); s.driverSeatVent = Usm.ventLevel(nx); }
             else { s.passengerSeatHeat = Usm.heatLevel(nx); s.passengerSeatVent = Usm.ventLevel(nx); }
         } });
@@ -345,8 +355,9 @@ final class ClimateView extends View {
 
         // Driver: seat art, then its buttons; passenger mirrored.
         // Right-hand drive: the passenger on the left, the driver on the right.
-        frontSeat(c, rhd ? 1 : 0, 110f, 430f, true, !rhd);
-        frontSeat(c, rhd ? 0 : 1, middle ? 1240f : 1010f, 1510f, false, rhd);
+        int leftSeat = rhd ? 1 : 0, rightSeat = rhd ? 0 : 1;
+        if (Climate.State.seatExists(s.opt(leftSeat))) frontSeat(c, leftSeat, 110f, 430f, true, !rhd);
+        if (Climate.State.seatExists(s.opt(rightSeat))) frontSeat(c, rightSeat, middle ? 1240f : 1010f, 1510f, false, rhd);
 
         if (middle) {
             img(c, "clm_ic_divider_h", 700f, 120f, 1f, 160);
@@ -354,8 +365,9 @@ final class ClimateView extends View {
             float cx = 950f;
             if (rl || rr) {
                 label(c, "Rear Seats", cx, 140f, 32f, Palette.TEXT, Fonts.SEMIBOLD);
-                if (rl) seatTile(c, rr ? 735f : 850f, 200f, 220f, 150f, 2, true, "Left");
-                if (rr) seatTile(c, rl ? 965f : 850f, 200f, 220f, 150f, 3, true, "Right");
+                // One tile per rear seat: heat, or vent on a vent-only seat.
+                if (rl) seatTile(c, rr ? 735f : 850f, 200f, 220f, 150f, 2, s.hasHeat(2), "Left");
+                if (rr) seatTile(c, rl ? 965f : 850f, 200f, 220f, 150f, 3, s.hasHeat(3), "Right");
             }
             if (s.wheelAvail) {
                 float wy = rl || rr ? 440f : 200f;
@@ -375,8 +387,9 @@ final class ClimateView extends View {
         float bx = left ? btnX : artX;
         img(c, art, ax, 190f, 300f, 255);
         label(c, driver ? "Driver" : "Passenger", ax + 150f, 140f, 32f, Palette.TEXT, Fonts.SEMIBOLD);
-        seatTile(c, bx, 200f, 240f, 150f, seat, true, null);
-        seatTile(c, bx, 360f, 240f, 150f, seat, false, null);
+        boolean heat = s.hasHeat(seat), vent = s.hasVent(seat);
+        if (heat) seatTile(c, bx, 200f, 240f, 150f, seat, true, null);
+        if (vent) seatTile(c, bx, heat ? 360f : 200f, 240f, 150f, seat, false, null);
     }
 
     /** ccNC seat button (set_btn_bg_seat): icon, three level gauges (orange heat / blue vent), optional caption. */
@@ -395,11 +408,12 @@ final class ClimateView extends View {
                 : "clm_ic_seat_" + (heat ? "heat" : "vent") + (seat == 0 ? "_l" : "_r");
         float is = seat >= 2 ? 64f : 70f;
         img(c, icon, x + (w - is) / 2f, y + bh * 0.16f, is, lv > 0 || seat < 2 ? 255 : 200);
-        gauges(c, x + w / 2f, y + bh * 0.78f, lv, heat ? HEAT : VENT);
+        final int steps = s.steps(seat);
+        gauges(c, x + w / 2f, y + bh * 0.78f, shown(lv, steps), steps, heat ? HEAT : VENT);
         if (caption != null) label(c, caption, x + w / 2f, y + bh + 26f, 26f, Palette.SUBTEXT, Fonts.REGULAR);
         hit(b, true, new Runnable() { @Override public void run() {
             int hh = level(seat, true), vv = level(seat, false);
-            int nx = Usm.nextState(hh > 0 ? Usm.stateOf(true, hh) : Usm.stateOf(false, vv), heat);
+            int nx = Usm.nextState(hh > 0 ? Usm.stateOf(true, hh) : Usm.stateOf(false, vv), heat, steps);
             setLevel(seat, Usm.heatLevel(nx), Usm.ventLevel(nx));
         } });
     }
@@ -422,9 +436,9 @@ final class ClimateView extends View {
         hit(b, true, new Runnable() { @Override public void run() { s.wheelHeat = !s.wheelHeat; } });
     }
 
-    private void gauges(Canvas c, float cx, float y, int level, int color) {
-        float bw = 34f, gap = 8f, l = cx - (3 * bw + 2 * gap) / 2f;
-        for (int i = 0; i < 3; i++) {
+    private void gauges(Canvas c, float cx, float y, int level, int steps, int color) {
+        float bw = steps == 2 ? 50f : 34f, gap = 8f, l = cx - (steps * bw + (steps - 1) * gap) / 2f;
+        for (int i = 0; i < steps; i++) {
             r.set(ox + (l + i * (bw + gap)) * k, oy + y * k, ox + (l + i * (bw + gap) + bw) * k, oy + (y + 6f) * k);
             fill.setColor(i < level ? color : GAUGE_OFF);
             c.drawRoundRect(r, 3f * k, 3f * k, fill);

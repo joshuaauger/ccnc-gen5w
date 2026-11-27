@@ -153,8 +153,11 @@ final class Usm {
     static int stateOf(boolean heat, int level) { return level <= 0 ? 2 : (heat ? 5 + level : 2 + level); }
 
     /** Stock cycle (SeatHeatVentPopup arrays): heat 8,7,6,2 and vent 5,4,3,2 (3 steps), 8,6,2 / 5,3,2 with 2 steps; off or other mode starts at the first. */
-    static int nextState(int cur, boolean heat) {
-        int[] arr = heat ? new int[]{8, 7, 6, 2} : new int[]{5, 4, 3, 2};
+    static int nextState(int cur, boolean heat) { return nextState(cur, heat, 3); }
+
+    static int nextState(int cur, boolean heat, int steps) {
+        int[] arr = steps == 2 ? (heat ? new int[]{8, 6, 2} : new int[]{5, 3, 2})
+                : (heat ? new int[]{8, 7, 6, 2} : new int[]{5, 4, 3, 2});
         for (int i = 0; i < arr.length; i++) if (arr[i] == cur) return arr[(i + 1) % arr.length];
         return arr[0];
     }
