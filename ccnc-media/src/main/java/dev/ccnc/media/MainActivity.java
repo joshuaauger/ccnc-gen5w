@@ -113,13 +113,47 @@ public final class MainActivity extends Activity implements Media.Source.Listene
         home.setVisibility(on ? View.GONE : View.VISIBLE);
     }
 
+    /**
+     * Mode numbers (com.hkmc.mode.ModeConstants$ModeType, framework automotive.odex 260903) for the sources whose
+     * screen a normal app may not start: Bluetooth Audio's BtMusicMainActivity isn't exported, so startActivity
+     * throws SecurityException ("not exported from uid ..."). Those go through the mode manager, as the car's MODE
+     * key does (ccNC Home opens Android Auto the same way, ModeType.GPM = 0x74).
+     */
+    private static final Map<String, Integer> MODE_TYPE = new HashMap<String, Integer>();
+    static {
+        MODE_TYPE.put("com.daudio.av.app.btaudio.ui", 54);   // ModeType.BLUETOOTH
+    }
+
     private void launchSource(String[] src) {
         try {
             Intent i = new Intent(Intent.ACTION_MAIN);
             i.setComponent(new ComponentName(src[1], src[1] + src[2]));
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
-        } catch (ActivityNotFoundException e) { }
+            return;
+        } catch (ActivityNotFoundException e) {
+            android.util.Log.i("ccncMedia", "no " + src[1] + src[2]);
+        } catch (SecurityException e) {
+            android.util.Log.i("ccncMedia", src[1] + src[2] + " not exported; trying the mode manager");
+        }
+        Integer mode = MODE_TYPE.get(src[1]);
+        if (mode == null || !changeMode(mode)) {
+            android.widget.Toast.makeText(this, src[0] + " can't be opened from here", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** com.hkmc.mode.ModeManager.changeMode(Integer), by reflection; false if it isn't there or said no. */
+    private boolean changeMode(int mode) {
+        try {
+            Class<?> c = Class.forName("com.hkmc.mode.ModeManager");
+            Object mm = c.getConstructor(android.content.Context.class).newInstance(this);
+            Object ok = c.getMethod("changeMode", Integer.class).invoke(mm, Integer.valueOf(mode));
+            android.util.Log.i("ccncMedia", "changeMode(" + mode + ") = " + ok);
+            return Boolean.TRUE.equals(ok);
+        } catch (Throwable t) {
+            android.util.Log.w("ccncMedia", "changeMode(" + mode + ") failed", t);
+            return false;
+        }
     }
 
     private Bitmap asset(String n) {
