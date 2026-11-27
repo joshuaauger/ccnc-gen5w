@@ -38,6 +38,8 @@ final class RemoteMedia {
                 "com.google.android.projection.sink", "com.hkmc.remote.media.IRemoteAndroidAutoService"});
         ROUTES.put("USB Music", new String[]{"android.intent.action.REMOTE_MUSIC_SERVICE",
                 "com.daudio.av.app.usbmusic", "com.hkmc.remote.media.IRemoteMusicService"});
+        ROUTES.put("Sounds of Nature", new String[]{"android.intent.action.REMOTE_NATURE_SOUND_SERVICE",
+                "com.hkmc.av.app.naturesound", "com.hkmc.remote.media.IRemoteNatureSoundService"});
     }
 
     interface Fallback { void run(); }
