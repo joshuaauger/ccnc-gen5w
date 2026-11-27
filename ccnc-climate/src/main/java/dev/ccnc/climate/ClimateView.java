@@ -240,7 +240,7 @@ final class ClimateView extends View {
 
     private void temp(Canvas c, final boolean driver) {
         final float l = (driver != rhd) ? 544f : 1258f, t = 153f;   // the driver's side of the screen
-        boolean enabled = driver || s.dual;
+        boolean enabled = driver || (s.dual && !s.driverOnly);   // driver only: the passenger zone is off
         int a = enabled ? 255 : 110;
         float v = driver ? s.driverTemp : (s.dual ? s.passengerTemp : s.driverTemp);
         img(c, "clm_ic_up_red", l + 28f, t, 64f, a);
@@ -273,6 +273,21 @@ final class ClimateView extends View {
         if (s.hasHeat(seat)) seat(c, x, 244f + 115f, driver ? s.driverSeatHeat : s.passengerSeatHeat, true, driver);
         if (s.hasVent(seat)) seat(c, x, 244f + 230f, driver ? s.driverSeatVent : s.passengerSeatVent, false, driver);
         if (driver && s.wheelAvail) wheel(c, x, 244f);
+        if (!driver && s.driverOnlyKnown) driverOnly(c, x, 244f);
+    }
+
+    /**
+     * Driver only (passenger zone off): the passenger column's top slot, opposite the wheel warmer. One indicator
+     * bar like the wheel's; the label stands in for an icon (ccNC's art has none for it).
+     */
+    private void driverOnly(Canvas c, float x, float y) {
+        RectF b = box(x, y, 120f, 85f);
+        if (pressed(b)) { fill.setColor(Palette.PRESS); c.drawRoundRect(b, 16f * k, 16f * k, fill); }
+        int col = s.driverOnly ? Palette.TEXT : Palette.SUBTEXT;
+        label(c, "DRIVER", x + 60f, y + 42f, 22f, col, Fonts.SEMIBOLD);
+        label(c, "ONLY", x + 60f, y + 68f, 22f, col, Fonts.SEMIBOLD);
+        indicator(c, x + 16f, y + 10f, 88f, s.driverOnly, true);
+        hit(b, true, new Runnable() { @Override public void run() { s.driverOnly = !s.driverOnly; } });
     }
 
     /** Bars lit for a level (model levels 1..3; a 2-step seat uses 1 and 3) on a seat with {@code steps} levels. */

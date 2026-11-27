@@ -19,6 +19,8 @@ final class Climate {
         boolean dual;
         boolean power = true;
         boolean auto;
+        /** Driver only (passenger zone off), and whether the car answered for it (the button shows only then). */
+        boolean driverOnly, driverOnlyKnown;
         /** AUTO presses on the screen (sent as HU_DATC_AutoSet 1 each): AUTO is a button on the car, not a switch. */
         int autoPress;
         int blower = 3; // 1..8 (0 = off when not AUTO)
@@ -80,7 +82,7 @@ final class Climate {
     /** Interactive simulation used off the car (and as fallback). */
     static final class DemoSource implements Source {
         final State state = new State();
-        { state.drvOpt = 6; state.astOpt = 6; state.rlOpt = 1; state.rrOpt = 1; state.wheelAvail = true; } // like the car
+        { state.drvOpt = 6; state.astOpt = 6; state.rlOpt = 1; state.rrOpt = 1; state.wheelAvail = true; state.driverOnlyKnown = true; } // like the car
         private Listener listener;
 
         @Override public void start(Listener l) {

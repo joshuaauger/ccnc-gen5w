@@ -33,7 +33,8 @@ final class DatcSource implements Climate.Source {
     // DATCFlag$DATCControl / DATCConstants ids (KVT49L smali), used for getClimateInfo(id) and
     // setFrontClimateControl(id, value).
     static final int C_BLOWER_UP_DN = 0x4, C_BLOWER_LEVEL = 0x5, C_BLOWER_MODE = 0x6, C_AUTO = 0x8, C_AC = 0x9,
-            C_FRONT_DEFOG = 0xa, C_INTAKE = 0xb, C_SYNC = 0x16, C_TEMP_PS_UPDN = 0x31, C_TEMP_DR_UPDN = 0x32, C_OFF_REQ = 0x33;
+            C_FRONT_DEFOG = 0xa, C_INTAKE = 0xb, C_SYNC = 0x16, C_TEMP_PS_UPDN = 0x31, C_TEMP_DR_UPDN = 0x32, C_OFF_REQ = 0x33,
+            C_DRIVER_ONLY = 0x18;   // DATCFlag.DRIVER_ONLY = 24
     private static final int[] READ_IDS = {C_AUTO, C_AC, C_BLOWER_LEVEL, C_BLOWER_MODE, C_INTAKE, C_FRONT_DEFOG, C_SYNC};
 
     // IDATCListener transaction codes.
@@ -125,7 +126,30 @@ final class DatcSource implements Climate.Source {
         state.rearRightHeat = Usm.heatLevel(usm.rr); state.rearRightVent = Usm.ventLevel(usm.rr);
         state.wheelAvail = usm.wheelAvailable(); state.wheelHeat = usm.wheelOn();
         state.drvOpt = usm.drvOpt; state.astOpt = usm.astOpt; state.rlOpt = usm.rlOpt; state.rrOpt = usm.rrOpt;
+        int drvOnly = txNoArg(T_GET_DRIVER_ONLY);
+        state.driverOnlyKnown = drvOnly == 0 || drvOnly == 1;
+        state.driverOnly = drvOnly == 1;
         emit();
+    }
+
+    /** IDATCService.getDriverOnlyValue() (transaction 39 on CEEV.CAN 260903): 1 driver only, 0 not, -1 unread. */
+    static final int T_GET_DRIVER_ONLY = 39;
+
+    /** A no-argument int-returning transaction; -1 on any failure. */
+    private int txNoArg(int code) {
+        if (service == null) return -1;
+        Parcel d = Parcel.obtain(), r = Parcel.obtain();
+        try {
+            d.writeInterfaceToken(IFACE);
+            service.transact(code, d, r, 0);
+            r.readException();
+            return r.readInt();
+        } catch (Throwable t) {
+            return -1;
+        } finally {
+            d.recycle();
+            r.recycle();
+        }
     }
 
     /** IDATCService.isUnitCelsius(int tempUnit): the stock app passes DatcStatus.getTempUnit() (field 4). */
@@ -216,7 +240,11 @@ final class DatcSource implements Climate.Source {
         if (from.ac != to.ac) control(C_AC, to.ac ? 1 : 0);
         if (from.recirculated != to.recirculated) control(C_INTAKE, to.recirculated ? 1 : 0);
         if (from.frontDefrost != to.frontDefrost) control(C_FRONT_DEFOG, to.frontDefrost ? 1 : 0);
-        if (from.dual != to.dual) control(C_SYNC, to.dual ? 0 : 1);
+        // HU_DATC_SyncSet: 2 turns sync on, 1 turns it off (two zones). Tested on an Ioniq 6 (CEEV.CAN 260903):
+        // SyncSet(2) -> SyncDisp 1 (ON), SyncSet(1) -> SyncDisp 0. The old 0/1 never synced and left 0 unanswered.
+        if (from.dual != to.dual) control(C_SYNC, to.dual ? 1 : 2);
+        // HU_DATC_DrvOnlySet (0x18): 1 on, 0 off; 2 is ignored. Tested on the same car (getDriverOnlyValue 1 / 0).
+        if (from.driverOnly != to.driverOnly) control(C_DRIVER_ONLY, to.driverOnly ? 1 : 0);
         // The stock fan control only accepts 2..9 for its 8 steps (BlowerGraphView: "only able to set (2~9)").
         if (from.blower != to.blower && to.blower >= 1) control(C_BLOWER_LEVEL, to.blower + 1);
         if (from.ccMode != to.ccMode && to.ccMode > 0) control(C_BLOWER_MODE, to.ccMode);
