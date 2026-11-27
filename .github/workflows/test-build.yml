@@ -1,0 +1,89 @@
+# Test build of the ccNC for Gen5W package (fork only, not for upstream).
+# The repository has no artwork, fonts or videos (Hyundai / Kia's); this takes them from the official 2.0.0
+# release's APKs at build time, so nothing of theirs is committed. Signed with the fork's own app key, so
+# the official ccNC must be uninstalled before installing this (the signer differs).
+name: test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: package version (dotted numbers)
+        default: 2.0.0.900
+  push:
+    branches: ['test/**']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    env:
+      V: ${{ inputs.version || '2.0.0.900' }}
+      BASE: v2.0.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Signing key (the fork's app key)
+        env:
+          APP_P12: ${{ secrets.HMGAPI_APP_P12 }}
+          APP_PASS: ${{ secrets.HMGAPI_APP_PASS }}
+        run: |
+          [ -n "$APP_P12" ] && [ -n "$APP_PASS" ] || { echo "set the HMGAPI_APP_P12 and HMGAPI_APP_PASS secrets"; exit 1; }
+          umask 077
+          mkdir -p "$RUNNER_TEMP/keys"
+          printf '%s' "$APP_P12" | base64 -d > "$RUNNER_TEMP/keys/app.p12"
+          sha=$(openssl pkcs12 -in "$RUNNER_TEMP/keys/app.p12" -passin "pass:$APP_PASS" -nokeys 2>/dev/null \
+                | openssl x509 -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+          [ -n "$sha" ] || { echo "can't read the key"; exit 1; }
+          {
+            echo "CCNC_KEYSTORE=$RUNNER_TEMP/keys/app.p12"
+            echo "CCNC_KEYSTORE_ALIAS=app"
+            echo "CCNC_CERT_SHA256=$sha"
+          } >> "$GITHUB_ENV"
+          echo "::add-mask::$APP_PASS"
+          echo "CCNC_KEYSTORE_PASS=$APP_PASS" >> "$GITHUB_ENV"
+
+      - name: Artwork, fonts and videos from the official release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          R=$RUNNER_TEMP/base; mkdir -p "$R"
+          gh release download "$BASE" -R JacobPantuso/ccnc-gen5w -D "$R" -p '*-nemesis-package.zip' -p SHA256SUMS
+          (cd "$R" && grep -- '-nemesis-package.zip' SHA256SUMS | sha256sum -c -)
+          unzip -q "$R"/*-nemesis-package.zip -d "$R/pkg"
+          # where each app's build.sh copies its own assets from (after ../ccnc-common/{fonts,assets})
+          declare -A LOCAL=([settings]=src/main/assets [climate]=assets [media]=assets [weather]=assets [phone]=assets
+                            [radio]=src/assets [voicememo]=assets [profile]=assets-local [ev]=src/main/assets
+                            [home]=src/main/assets)
+          mkdir -p ccnc-common/fonts ccnc-common/assets ccnc-common/assets-da
+          for a in settings climate media weather phone radio voicememo profile ev navi home; do
+            T=$RUNNER_TEMP/apk-$a; rm -rf "$T"; mkdir -p "$T"
+            unzip -q "$R/pkg/files/apks/$a.apk" 'assets/*' -d "$T"
+            if [ "$a" = navi ]; then dst=ccnc-common/assets; else dst=ccnc-$a/${LOCAL[$a]}; fi
+            mkdir -p "$dst" && cp -R "$T/assets/." "$dst/"
+            echo "$a: $(find "$T/assets" -type f | wc -l) asset files -> $dst"
+          done
+          mkdir -p ccnc-welcome/video
+          cp "$R/pkg/files/welcome_hyundai.mp4" ccnc-welcome/video/welcome_hyundai_avnt.mp4
+          cp "$R/pkg/files/welcome_kia.mp4" ccnc-welcome/video/welcome_kia_avnt.mp4
+
+      - name: Package
+        run: |
+          echo "build-tools: $(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1), platform: $(ls "$ANDROID_HOME/platforms" | sort -V | tail -1)"
+          livepatch/gen5w/mkgen5w.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccnc.gen5w-${{ env.V }}-test
+          path: |
+            livepatch/gen5w/dist/*.zip
+            livepatch/gen5w/dist/*.sha256
+          retention-days: 3
