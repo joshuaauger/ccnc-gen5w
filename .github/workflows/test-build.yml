@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: package version (dotted numbers)
-        default: 2.0.0.900
+        description: package version (dotted numbers; empty = 2.0.0.<1000 + run number>)
+        default: ''
   push:
     branches: ['test/**']
 
@@ -20,10 +20,19 @@ jobs:
   package:
     runs-on: ubuntu-latest
     env:
-      V: ${{ inputs.version || '2.0.0.900' }}
       BASE: v2.0.0
     steps:
       - uses: actions/checkout@v5
+
+      # Every build a higher package-version, so NEMESIS offers it as an update over the last one
+      # (the first test builds were 2.0.0.900).
+      - name: Version
+        env:
+          REQ: ${{ inputs.version }}
+        run: |
+          V=${REQ:-2.0.0.$((1000 + GITHUB_RUN_NUMBER))}
+          echo "V=$V" >> "$GITHUB_ENV"
+          echo "package version $V"
 
       - uses: actions/setup-java@v5
         with:
