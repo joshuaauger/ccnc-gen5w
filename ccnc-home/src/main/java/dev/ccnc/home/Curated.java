@@ -34,6 +34,16 @@ final class Curated {
     /** NEMESIS Manager (the package manager the ccNC apps install through). */
     static final String NEMESIS_KEY = "com.nemesis.manager/.MainActivity";
 
+    /** Manual Preconditioning (HMG-API mod dev.manualprecond): its battery conditioning screen. */
+    static final String PRECONDITION_KEY = "dev.manualprecond/.MainActivity";
+
+    /**
+     * Screens with no LAUNCHER entry that still get a card when they're installed: HMG-API mods put their tile
+     * in the stock launcher instead (mod.json provides.launcher), so ccNC Home, which lists LAUNCHER activities,
+     * wouldn't show them. A card opens the screen; nothing is sent to the car from here.
+     */
+    static final String[] EXTRA_SCREENS = {PRECONDITION_KEY};
+
     /** Phone projection settings: the gear on the Android Auto / CarPlay cards. */
     static final String PROJECTION_SETTINGS = "com.daudio.app.phoneprojection/.settings.ui.DeviceConnectionSettings";
 
@@ -69,6 +79,7 @@ final class Curated {
             {"com.android.rear_care/.RearCareModeMainActivity", "Rear Seat", Icons.Kind.PROFILE, "vehicle"},
             {"com.android.vehiclesettings/.VehicleSetting", "Vehicle Settings", Icons.Kind.SETTINGS, "set_vehicle"},
             {NEMESIS_KEY, "NEMESIS", Icons.Kind.SETTINGS, "customization_frs"},
+            {PRECONDITION_KEY, "Precondition", Icons.Kind.EV, "ev"},
             // hidden by default (see DEFAULT_HIDDEN), named for the "Show hidden apps" list
             {"com.android.btsettings/com.android.settings2.bluetooth.BluetoothSettings", "Bluetooth Settings", Icons.Kind.SETTINGS, "set_bluetooth"},
             {"com.hkmc.wifisettings/.settings.ui.NetworkConnectionSettings", "Wi-Fi Settings", Icons.Kind.SETTINGS, "set_wifi"},

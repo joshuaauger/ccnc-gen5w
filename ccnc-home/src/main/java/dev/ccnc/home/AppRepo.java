@@ -129,6 +129,7 @@ final class AppRepo {
             out.add(e);
         }
         addWeather(pm, hidden, withHidden, out);
+        addExtraScreens(pm, hidden, withHidden, out);
         if (proj.none()) addProjectionPlaceholder(pm, hidden, withHidden, out);
         sort(out);
         return out;
@@ -145,6 +146,28 @@ final class AppRepo {
         e.art = dev.ccnc.common.Art.icon(ctx, "pp");
 
         out.add(e);
+    }
+
+    /** Curated.EXTRA_SCREENS that are installed and exported (resolveActivity), as ordinary cards. */
+    private void addExtraScreens(PackageManager pm, Set<String> hidden, boolean withHidden, List<Entry> out) {
+        for (String key : Curated.EXTRA_SCREENS) {
+            if (!withHidden && hidden.contains(key)) continue;
+            ComponentName cn = ComponentName.unflattenFromString(key);
+            android.content.pm.ActivityInfo ai;
+            try {
+                ai = pm.getActivityInfo(cn, 0);
+            } catch (PackageManager.NameNotFoundException e) {
+                continue;
+            }
+            if (!ai.exported || !ai.enabled) continue;
+            boolean dup = false;
+            for (Entry x : out) if (x.key().equals(key)) dup = true;
+            if (dup) continue;
+            Curated.Card card = Curated.get(key);
+            Entry e = new Entry(cn, card.label, card.kind, null);
+            e.art = dev.ccnc.common.Art.icon(ctx, card.icon);
+            out.add(e);
+        }
     }
 
     /**
