@@ -202,8 +202,30 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
         }
         if (remote(src, state.playing ? RemoteMedia.PAUSE : RemoteMedia.PLAY, key)) return;
         if ("SiriusXM".equals(src) && sxm(state.playing)) return;
-        if (carKey(KeyEvent.KEYCODE_MUTE)) return;
+        if (muteToggle()) return;
         key.run();
+    }
+
+    private Object audioManager;
+
+    /**
+     * The car's mute toggle, as the wheel's MUTE runs it (ModeManagerService "Toggle Mute" ->
+     * MicomAudioManager.setMuteStreams(255, 3)): every source gets onMute, and Bluetooth audio sends AVRCP pause
+     * on mute and play on unmute; the radio just mutes. A generated MUTE key doesn't do this: the toggle happens in
+     * the window manager's key interception, which ModeManager.generateKeyEvent skips (tested on an Ioniq 6,
+     * CEEV.CAN 260903: setMuteStreams(255, 3) paused and resumed the phone; muteAV() muted without onMute).
+     */
+    private boolean muteToggle() {
+        try {
+            Class<?> c = Class.forName("com.hkmc.media.MicomAudioManager");
+            if (audioManager == null) audioManager = c.getConstructor(Context.class).newInstance(ctx);
+            Object r = c.getMethod("setMuteStreams", int.class, int.class).invoke(audioManager, 255, 3);
+            Log.i(TAG, "SENT MicomAudioManager.setMuteStreams(255, 3) = " + r + ", source " + state.source);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "mute toggle failed", t);
+            return false;
+        }
     }
 
     /** One of the car's own sources: the ones whose now-playing feed (FEEDS) names them. */
