@@ -82,8 +82,23 @@ public final class MainActivity extends Activity implements Climate.Source.Liste
         super.onDestroy();
     }
 
+    private final Optimistic optimistic = new Optimistic();
+    private final android.os.Handler ui = new android.os.Handler();
+
+    /** The car's report, once no press is being held (see Optimistic). */
+    private final Runnable showCar = new Runnable() { @Override public void run() {
+        if (optimistic.holding() || vehicleState == null) return;
+        optimistic.release();
+        state = vehicleState.copy();
+        render();
+    } };
+
     @Override public void onClimate(Climate.State s) {
-        if (source.isVehicle()) vehicleState = s.copy();
+        if (source.isVehicle()) {
+            vehicleState = s.copy();
+            if (optimistic.holding()) return;   // keep showing what was just asked for
+            optimistic.release();
+        }
         state = s;
         render();
     }
@@ -92,7 +107,10 @@ public final class MainActivity extends Activity implements Climate.Source.Liste
     @Override public void onChanged() {
         if (source.isVehicle()) {
             if (control && vehicleState != null) {
-                datc.sendChanges(vehicleState, state); // the next reading from the car replaces the optimistic state
+                datc.sendChanges(optimistic.base(vehicleState), state);
+                optimistic.sent(state);
+                ui.removeCallbacks(showCar);
+                ui.postDelayed(showCar, Optimistic.HOLD_MS + 100);
             } else { // view only: put back what the car reports
                 if (vehicleState != null) state = vehicleState.copy();
                 Toast.makeText(this, control ? "This car doesn't allow climate control from the head unit"

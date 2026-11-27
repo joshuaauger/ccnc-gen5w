@@ -107,8 +107,22 @@ final class SeatOverlay implements Climate.Source.Listener, ClimateView.Callback
         source.stop();
     }
 
+    private final Optimistic optimistic = new Optimistic();
+
+    /** The car's report, once no press is being held (see Optimistic). */
+    private final Runnable showCar = new Runnable() { @Override public void run() {
+        if (optimistic.holding() || vehicleState == null) return;
+        optimistic.release();
+        state = vehicleState.copy();
+        view.setState(state, source.isVehicle());
+    } };
+
     @Override public void onClimate(Climate.State s) {
-        if (source.isVehicle()) vehicleState = s.copy();
+        if (source.isVehicle()) {
+            vehicleState = s.copy();
+            if (optimistic.holding()) return;   // keep showing what was just asked for
+            optimistic.release();
+        }
         state = s;
         view.setState(state, source.isVehicle());
     }
@@ -118,7 +132,10 @@ final class SeatOverlay implements Climate.Source.Listener, ClimateView.Callback
         bumpIdle();
         if (source.isVehicle()) {
             if (control && vehicleState != null) {
-                datc.sendChanges(vehicleState, state); // the next reading from the car replaces the optimistic state
+                datc.sendChanges(optimistic.base(vehicleState), state);
+                optimistic.sent(state);
+                ui.removeCallbacks(showCar);
+                ui.postDelayed(showCar, Optimistic.HOLD_MS + 100);
             } else {
                 if (vehicleState != null) state = vehicleState.copy();
                 Toast.makeText(app, control ? "This car doesn't allow climate control from the head unit"
