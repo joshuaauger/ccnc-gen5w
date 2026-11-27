@@ -23,9 +23,9 @@ jobs:
       V: ${{ inputs.version || '2.0.0.900' }}
       BASE: v2.0.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -70,6 +70,17 @@ jobs:
             if [ "$a" = navi ]; then dst=ccnc-common/assets; else dst=ccnc-$a/${LOCAL[$a]}; fi
             mkdir -p "$dst" && cp -R "$T/assets/." "$dst/"
             echo "$a: $(find "$T/assets" -type f | wc -l) asset files -> $dst"
+            # res/raw is stored unprocessed in the APK; its images are git-ignored (*.png) like the assets.
+            # Only files the tree doesn't have, so nothing tracked is replaced.
+            if unzip -q "$R/pkg/files/apks/$a.apk" 'res/raw/*' -d "$T" 2>/dev/null; then
+              mkdir -p "ccnc-$a/src/main/res/raw"
+              n=0
+              for f in "$T"/res/raw/*; do
+                g="ccnc-$a/src/main/res/raw/${f##*/}"
+                [ -e "$g" ] || { cp "$f" "$g"; n=$((n + 1)); }
+              done
+              echo "$a: $n raw resources restored"
+            fi
           done
           mkdir -p ccnc-welcome/video
           cp "$R/pkg/files/welcome_hyundai.mp4" ccnc-welcome/video/welcome_hyundai_avnt.mp4
