@@ -167,6 +167,9 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
     @Override public void command(final int keyCode) {
         final String src = state.source;
         RemoteMedia.Fallback key = new RemoteMedia.Fallback() { @Override public void run() { mediaKey(keyCode); } };
+        // An app that isn't one of the car's sources (Plex, Spotify...) holds audio focus as a plain Android app:
+        // the mode service would hand the car's keys to the last car source instead, so it gets the media key.
+        if (!carSource(src)) { key.run(); return; }
         boolean step = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT || keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS;
         if (step) {
             if (carKey(keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ? KeyEvent.KEYCODE_CHANNEL_DOWN : KeyEvent.KEYCODE_CHANNEL_UP)) return;
@@ -178,6 +181,13 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
         if ("SiriusXM".equals(src) && sxm(state.playing)) return;
         if (carKey(KeyEvent.KEYCODE_MUTE)) return;
         key.run();
+    }
+
+    /** One of the car's own sources: the ones whose now-playing feed (FEEDS) names them. */
+    private static boolean carSource(String src) {
+        if (src == null) return false;
+        for (String[] f : FEEDS) if (f[1].equals(src) && !"Media".equals(src)) return true;
+        return false;
     }
 
     private boolean remote(String src, int code, RemoteMedia.Fallback fallback) {

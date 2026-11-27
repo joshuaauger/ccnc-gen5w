@@ -125,6 +125,17 @@ public final class MainActivity extends Activity implements Media.Source.Listene
     }
 
     private void launchSource(String[] src) {
+        // Sources whose screen ccNC can't open (Bluetooth Audio): switch the car to them with the mode service if
+        // they aren't already playing, then show ccNC Media's own player, which has their track from the car's feed.
+        Integer mode = MODE_TYPE.get(src[1]);
+        if (mode != null) {
+            if (!src[0].equals(current) && !changeMode(mode)) {
+                android.widget.Toast.makeText(this, "Couldn't switch to " + src[0], android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            showPlayer(true);
+            return;
+        }
         try {
             Intent i = new Intent(Intent.ACTION_MAIN);
             i.setComponent(new ComponentName(src[1], src[1] + src[2]));
@@ -136,10 +147,7 @@ public final class MainActivity extends Activity implements Media.Source.Listene
         } catch (SecurityException e) {
             android.util.Log.i("ccncMedia", src[1] + src[2] + " not exported; trying the mode manager");
         }
-        Integer mode = MODE_TYPE.get(src[1]);
-        if (mode == null || !changeMode(mode)) {
-            android.widget.Toast.makeText(this, src[0] + " can't be opened from here", android.widget.Toast.LENGTH_SHORT).show();
-        }
+        android.widget.Toast.makeText(this, src[0] + " can't be opened from here", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     /**
