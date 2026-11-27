@@ -144,16 +144,34 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
             try { am.unregisterRemoteController(rc); } catch (Throwable ignored) {}
             registered = false;
         }
+        if (remote != null) { remote.release(); remote = null; }
         listener = null;
     }
 
     @Override public boolean isVehicle() { return registered || receiving; }
 
-    @Override public void command(int keyCode) {
-        KeyEvent down = new KeyEvent(KeyEvent.ACTION_DOWN, keyCode);
-        KeyEvent up = new KeyEvent(KeyEvent.ACTION_UP, keyCode);
-        am.dispatchMediaKeyEvent(down);
-        am.dispatchMediaKeyEvent(up);
+    private RemoteMedia remote;
+
+    /**
+     * CarPlay, Android Auto and USB music: their stock remote-media service, as the stock home does (RemoteMedia).
+     * Anything else, or when that service doesn't answer: a global media key, as before.
+     */
+    @Override public void command(final int keyCode) {
+        RemoteMedia.Fallback key = new RemoteMedia.Fallback() { @Override public void run() { mediaKey(keyCode); } };
+        if (RemoteMedia.handles(state.source)) {
+            if (remote == null) remote = new RemoteMedia(ctx);
+            int code = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ? RemoteMedia.NEXT
+                    : keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? RemoteMedia.PREV
+                    : state.playing ? RemoteMedia.PAUSE : RemoteMedia.PLAY;
+            if (remote.command(state.source, code, key)) return;
+        }
+        key.run();
+    }
+
+    private void mediaKey(int keyCode) {
+        Log.i(TAG, "media key " + keyCode + " (source " + state.source + ")");
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
     }
 
     // ---- RemoteController.OnClientUpdateListener ----
