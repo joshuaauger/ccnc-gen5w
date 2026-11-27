@@ -67,8 +67,46 @@ final class HkmcBackend implements Radio.Backend {
 
     HkmcBackend(Context ctx) { this.ctx = ctx; }
 
+    /** Car mode numbers (ModeConstants$ModeType): FM1 2, FM2 3, AM 4. */
+    private static final int MODE_FM1 = 2, MODE_FM2 = 3, MODE_AM = 4;
+
+    private static int modeOf(int band) { return band == Radio.AM1 ? MODE_AM : band == Radio.FM2 ? MODE_FM2 : MODE_FM1; }
+
+    private Object modeManager;
+
+    private Object mm() throws Exception {
+        if (modeManager == null)
+            modeManager = Class.forName("com.hkmc.mode.ModeManager").getConstructor(Context.class).newInstance(ctx);
+        return modeManager;
+    }
+
+    /**
+     * The tuner only plays when the car's source is radio. The stock radio is a system app and becomes the source
+     * when it opens; this app has to ask: if the car is on something else (SiriusXM, Bluetooth...), switch it to
+     * {@code mode} through the mode service, as the MODE key does (launchModeByWidget; changeMode is refused to an app
+     * without audio focus). mode < 0: the car's last radio band (getLastRadioMode), else FM.
+     */
+    private void ensureRadioMode(int mode) {
+        try {
+            Object m = mm();
+            Class<?> c = m.getClass();
+            int now = ((Number) c.getMethod("getCurrentMode").invoke(m)).intValue();
+            if (mode < 0) {
+                if (now == MODE_FM1 || now == MODE_FM2 || now == MODE_AM) return;   // already on radio
+                try { mode = ((Number) c.getMethod("getLastRadioMode").invoke(m)).intValue(); } catch (Throwable ignored) { }
+                if (mode != MODE_FM1 && mode != MODE_FM2 && mode != MODE_AM) mode = MODE_FM1;
+            }
+            if (now == mode) return;
+            c.getMethod("launchModeByWidget", int.class, boolean.class).invoke(m, mode, false);
+            Log.i(TAG, "car source " + now + " -> radio mode " + mode);
+        } catch (Throwable t) {
+            Log.w(TAG, "couldn't switch the car to radio", t);
+        }
+    }
+
     @Override public void start(Radio.Listener l) {
         out = l;
+        ensureRadioMode(-1);
         try {
             mgr = new MicomRadioManager(ctx);
             mgr.addListener(listener);
@@ -93,16 +131,19 @@ final class HkmcBackend implements Radio.Backend {
 
     @Override public void seek(boolean up) {
         if (mgr == null) return;
+        ensureRadioMode(-1);
         try { if (up) mgr.seekUp(); else mgr.seekDown(); } catch (Throwable t) { Log.w(TAG, "seek failed", t); }
     }
 
     @Override public void band(int band) {
         if (mgr == null) return;
+        ensureRadioMode(modeOf(band));
         try { mgr.userChangeBand(band); mgr.requestRadioStatus(band, true); } catch (Throwable t) { Log.w(TAG, "band failed", t); }
     }
 
     @Override public void selectPreset(Radio.Preset p) {
         if (mgr == null || p == null) return;
+        ensureRadioMode(modeOf(p.band));
         try {
             if (p.band != state.band) mgr.userChangeBand(p.band);
             mgr.directTune(p.frequency, p.step50);
@@ -111,6 +152,7 @@ final class HkmcBackend implements Radio.Backend {
 
     @Override public void tune(int raw) {
         if (mgr == null) return;
+        ensureRadioMode(-1);
         try { mgr.directTune(raw, state.step50); } catch (Throwable t) { Log.w(TAG, "tune failed", t); }
     }
 

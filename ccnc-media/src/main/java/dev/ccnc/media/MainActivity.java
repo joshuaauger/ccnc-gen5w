@@ -36,13 +36,60 @@ import dev.ccnc.common.Fonts;
  */
 public final class MainActivity extends Activity implements Media.Source.Listener {
 
-    // name shown (ccNC string), package, activity, icon asset
-    private static final String[][] SOURCES = {
-            {"Radio", "com.hkmc.av.app.radiona", ".RadioMainActivity", "me_ic_mode_radio_160_n.png"},
-            {"USB Music", "com.daudio.av.app.usbmusic", ".ui.MusicActivity", "me_ic_mode_usbmusic_n.png"},
-            {"Bluetooth Audio", "com.daudio.av.app.btaudio.ui", ".BtMusicMainActivity", "me_ic_mode_btaudio_n.png"},
-            {"Apple CarPlay", "com.daudio.app.dipo", ".ui.DipoActivity", "me_ic_mode_cp_n.png"},
-    };
+    /**
+     * A media source: its name (as the car's now-playing feed names it), the car's mode numbers for it
+     * (com.hkmc.mode.ModeConstants$ModeType, framework automotive 260903), the screens to open (first one that
+     * exists and may be started; none = switch the car to it and show ccNC Media's own player), its icon, and
+     * whether it's a phone projection (its own screen comes up when the car switches to it).
+     */
+    private static final class Src {
+        final String name, icon;
+        final int[] modes;
+        final String[] screens;
+        final boolean projection;
+        Src(String name, int[] modes, String icon, boolean projection, String... screens) {
+            this.name = name; this.modes = modes; this.icon = icon; this.projection = projection; this.screens = screens;
+        }
+    }
+
+    private static final Src RADIO = new Src("Radio", new int[]{2, 3, 4}, "me_ic_mode_radio_160_n.png", false,
+            "dev.ccnc.radio/.MainActivity", "com.hkmc.av.app.radiona/.RadioMainActivity");
+    private static final Src SXM = new Src("SiriusXM", new int[]{13}, "me_ic_mode_radio_160_n.png", false);
+    private static final Src USB = new Src("USB Music", new int[]{49, 33}, "me_ic_mode_usbmusic_n.png", false,
+            "com.daudio.av.app.usbmusic/.ui.MusicActivity");
+    // Its screen (BtMusicMainActivity) isn't exported: only the system-uid stock home may start it.
+    private static final Src BT = new Src("Bluetooth Audio", new int[]{54}, "me_ic_mode_btaudio_n.png", false);
+    private static final Src CARPLAY = new Src("Apple CarPlay", new int[]{115}, "me_ic_mode_cp_n.png", true,
+            "com.daudio.app.dipo/.ui.DipoActivity");
+    private static final Src AA = new Src("Android Auto", new int[]{116}, "me_ic_mode_aa_n.png", true);
+    private static final Src NATURE = new Src("Sounds of Nature", new int[]{129}, null, false,
+            "com.hkmc.av.app.naturesound/.ui.NatureSoundActivity");
+    private static final Src[] ALL = {RADIO, SXM, USB, BT, CARPLAY, AA, NATURE};
+    /** When the car can't say what it has: the four ccNC Media always showed. */
+    private static final Src[] FALLBACK = {RADIO, USB, BT, CARPLAY};
+
+    /** The tiles: the car's available sources (ModeManager.getAvailableMediaModes), in its order. */
+    private Src[] sources = FALLBACK;
+
+    private void refreshSources() {
+        int[] modes = null;
+        try {
+            Class<?> c = Class.forName("com.hkmc.mode.ModeManager");
+            Object mm = c.getConstructor(android.content.Context.class).newInstance(this);
+            modes = (int[]) c.getMethod("getAvailableMediaModes").invoke(mm);
+        } catch (Throwable t) {
+            android.util.Log.w("ccncMedia", "getAvailableMediaModes failed", t);
+        }
+        java.util.List<Src> out = new java.util.ArrayList<Src>();
+        if (modes != null) {
+            for (int m : modes) for (Src s : ALL) for (int sm : s.modes) if (sm == m && !out.contains(s)) out.add(s);
+        }
+        android.util.Log.i("ccncMedia", "available modes " + java.util.Arrays.toString(modes) + " -> " + out.size() + " sources");
+        sources = out.isEmpty() ? FALLBACK : out.toArray(new Src[0]);
+        if (home != null) home.invalidate();
+    }
+
+    @Override protected void onResume() { super.onResume(); refreshSources(); }
 
     private Media.Source active;
     private final Map<String, Media.State> known = new HashMap<String, Media.State>();
@@ -114,40 +161,28 @@ public final class MainActivity extends Activity implements Media.Source.Listene
     }
 
     /**
-     * Mode numbers (com.hkmc.mode.ModeConstants$ModeType, framework automotive.odex 260903) for the sources whose
-     * screen a normal app may not start: Bluetooth Audio's BtMusicMainActivity isn't exported, so startActivity
-     * throws SecurityException ("not exported from uid ..."). Those go through the mode manager, as the car's MODE
-     * key does (ccNC Home opens Android Auto the same way, ModeType.GPM = 0x74).
+     * A tile: its screen if one can be opened (ccNC Radio before the stock radio); otherwise switch the car to it
+     * through the mode service, as the MODE key does, and show ccNC Media's own player (a projection shows its own
+     * screen). Already playing: no switch.
      */
-    private static final Map<String, Integer> MODE_TYPE = new HashMap<String, Integer>();
-    static {
-        MODE_TYPE.put("com.daudio.av.app.btaudio.ui", 54);   // ModeType.BLUETOOTH
-    }
-
-    private void launchSource(String[] src) {
-        // Sources whose screen ccNC can't open (Bluetooth Audio): switch the car to them with the mode service if
-        // they aren't already playing, then show ccNC Media's own player, which has their track from the car's feed.
-        Integer mode = MODE_TYPE.get(src[1]);
-        if (mode != null) {
-            if (!src[0].equals(current) && !changeMode(mode)) {
-                android.widget.Toast.makeText(this, "Couldn't switch to " + src[0], android.widget.Toast.LENGTH_SHORT).show();
+    private void launchSource(Src src) {
+        for (String screen : src.screens) {
+            try {
+                Intent i = new Intent(Intent.ACTION_MAIN).setComponent(ComponentName.unflattenFromString(screen));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
                 return;
+            } catch (ActivityNotFoundException e) {
+                android.util.Log.i("ccncMedia", "no " + screen);
+            } catch (SecurityException e) {
+                android.util.Log.i("ccncMedia", screen + " not exported");
             }
-            showPlayer(true);
+        }
+        if (!src.name.equals(current) && !changeMode(src.modes[0])) {
+            android.widget.Toast.makeText(this, "Couldn't switch to " + src.name, android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
-        try {
-            Intent i = new Intent(Intent.ACTION_MAIN);
-            i.setComponent(new ComponentName(src[1], src[1] + src[2]));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-            return;
-        } catch (ActivityNotFoundException e) {
-            android.util.Log.i("ccncMedia", "no " + src[1] + src[2]);
-        } catch (SecurityException e) {
-            android.util.Log.i("ccncMedia", src[1] + src[2] + " not exported; trying the mode manager");
-        }
-        android.widget.Toast.makeText(this, src[0] + " can't be opened from here", android.widget.Toast.LENGTH_SHORT).show();
+        if (!src.projection) showPlayer(true);
     }
 
     /**
@@ -254,18 +289,20 @@ public final class MainActivity extends Activity implements Media.Source.Listene
         cv.restore();
         slice(cv, asset("me_bg_home_thumbnail_stroke.9.png"), x, y, sz, sz, cornerC, p);
         Bitmap ic = icon == null ? null : asset(icon);
-        if (ic != null) cv.drawBitmap(ic, null, new RectF(x + (sz - 148) / 2, y + (sz - 148) / 2, x + (sz + 148) / 2, y + (sz + 148) / 2), p);
+        float is = Math.min(148f, sz * 0.55f);
+        if (ic != null) cv.drawBitmap(ic, null, new RectF(x + (sz - is) / 2, y + (sz - is) / 2, x + (sz + is) / 2, y + (sz + is) / 2), p);
     }
 
-    private String[] cur() {
-        for (String[] s : SOURCES) if (s[0].equals(current)) return s;
+    private Src cur() {
+        for (Src s : ALL) if (s.name.equals(current)) return s;
         return null;
     }
 
     // ---- media home ----
 
     private final class Home extends View {
-        private final RectF[] hit = new RectF[SOURCES.length + 1];
+        private RectF[] hit = new RectF[1];
+        private Src[] drawn = new Src[0];
         private int down = -2;
         Home(Context c) { super(c); }
 
@@ -277,30 +314,35 @@ public final class MainActivity extends Activity implements Media.Source.Listene
             hit[0] = new RectF(cx, top, cx + cw, top + ch);
             android.graphics.drawable.Drawable cardBg = dev.ccnc.common.NinePatchArt.patch(getContext(), "me_bg_home_thumbnail_bg.9");
             if (cardBg != null) { cardBg.setBounds((int) cx, (int) top, (int) (cx + cw), (int) (top + ch)); cardBg.draw(cv); }
-            String[] cs = cur();
+            Src cs = cur();
             boolean valid = now.valid && has(now.title);
-            thumb(cv, cx + 50, top + 44, 192, valid ? now.art : null, cs == null ? null : cs[3], 30);
-            String title = valid ? now.title : (cs == null ? null : cs[0]);
+            thumb(cv, cx + 50, top + 44, 192, valid ? now.art : null, cs == null ? null : cs.icon, 30);
+            String title = valid ? now.title : (cs == null ? null : cs.name);
             text(cv, title, cx + 50, top + 310, 484, 50, Fonts.REGULAR, 0xFFFFFFFF);
             if (valid) {
                 text(cv, now.artist, cx + 50, top + 360, 484, 32, Fonts.REGULAR, 0xFFFFFFFF);
                 text(cv, now.album, cx + 50, top + 402, 484, 32, Fonts.REGULAR, 0xFFFFFFFF);
             }
             if (down == 0) { Paint d = new Paint(); d.setColor(0x26FFFFFF); cv.drawRoundRect(hit[0], 30, 30, d); }
-            // one tile per source
-            float x = cx + cw + 40;
-            for (int i = 0; i < SOURCES.length; i++) {
-                String[] s = SOURCES[i];
-                Media.State k = known.get(s[0]);
-                hit[i + 1] = new RectF(x, top, x + 272, top + 272 + 150);
-                thumb(cv, x, top, 272, k == null ? null : k.art, s[3], 30);
-                text(cv, s[0], x + 11, top + 272 + 32 + 30, 250, 30, Fonts.SEMIBOLD, 0xFFFFFFFF);
+            // one tile per source the car has; tiles shrink to fit when there are more than four
+            drawn = sources;
+            int n = drawn.length;
+            float x = cx + cw + 40, gap = n > 4 ? 24 : 40;
+            float sz = Math.min(272f, (getWidth() - 40 - x - (n - 1) * gap) / Math.max(1, n));
+            if (hit.length != n + 1) { RectF h0 = hit[0]; hit = new RectF[n + 1]; hit[0] = h0; }
+            for (int i = 0; i < n; i++) {
+                Src s = drawn[i];
+                Media.State k = known.get(s.name);
+                hit[i + 1] = new RectF(x, top, x + sz, top + sz + 150);
+                thumb(cv, x, top, sz, k == null ? null : k.art, s.icon, 30);
+                int f1 = sz < 220 ? 24 : 30, f2 = sz < 220 ? 22 : 28;
+                text(cv, s.name, x + 11, top + sz + 32 + f1, sz - 22, f1, Fonts.SEMIBOLD, 0xFFFFFFFF);
                 if (k != null && has(k.title)) {
-                    text(cv, k.title, x + 11, top + 272 + 32 + 38 + 26, 250, 28, Fonts.REGULAR, 0x80DFEDFE);
-                    text(cv, k.artist, x + 11, top + 272 + 32 + 38 + 34 + 8 + 26, 250, 28, Fonts.REGULAR, 0x80DFEDFE);
+                    text(cv, k.title, x + 11, top + sz + 32 + 38 + f2, sz - 22, f2, Fonts.REGULAR, 0x80DFEDFE);
+                    text(cv, k.artist, x + 11, top + sz + 32 + 38 + 34 + 8 + f2, sz - 22, f2, Fonts.REGULAR, 0x80DFEDFE);
                 }
-                if (down == i + 1) { Paint d = new Paint(); d.setColor(0x26FFFFFF); cv.drawRoundRect(new RectF(x, top, x + 272, top + 272), 30, 30, d); }
-                x += 272 + 40;
+                if (down == i + 1) { Paint d = new Paint(); d.setColor(0x26FFFFFF); cv.drawRoundRect(new RectF(x, top, x + sz, top + sz), 30, 30, d); }
+                x += sz + gap;
             }
         }
 
@@ -311,7 +353,7 @@ public final class MainActivity extends Activity implements Media.Source.Listene
                 case MotionEvent.ACTION_DOWN: down = idx; invalidate(); return true;
                 case MotionEvent.ACTION_UP:
                     if (idx >= 0 && idx == down) {
-                        if (idx == 0) showPlayer(true); else launchSource(SOURCES[idx - 1]);
+                        if (idx == 0) showPlayer(true); else if (idx - 1 < drawn.length) launchSource(drawn[idx - 1]);
                     }
                     down = -2; invalidate(); return true;
                 case MotionEvent.ACTION_CANCEL: down = -2; invalidate(); return true;
@@ -348,8 +390,8 @@ public final class MainActivity extends Activity implements Media.Source.Listene
             if (mk != null) cv.drawBitmap(mk, null, new RectF(ax, ay, ax + 472, ay + 472), out);
             cv.restore();
             // song info
-            String[] cs = cur();
-            String t = valid ? now.title : (cs == null ? null : cs[0]);
+            Src cs = cur();
+            String t = valid ? now.title : (cs == null ? null : cs.name);
             text(cv, t, 104, 190, 1180, 50, Fonts.REGULAR, 0xFFFFFFFF);
             if (valid) {
                 text(cv, now.artist, 104, 250, 1180, 32, Fonts.REGULAR, 0xFFFFFFFF);
