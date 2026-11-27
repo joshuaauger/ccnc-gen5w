@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+#MISE description="Install the newest ccNC test build on the car over adb (NEMESIS queue add)"
+#USAGE arg "[run]" help="GitHub Actions run id of the fork's test build (default: the newest successful one)"
+#USAGE flag "--force" help="install even if the car already has this version or newer"
+#
+# Fork-only helper. Needs: gh (logged in), adb, and the car on USB adb with NEMESIS installed.
+# The same install path as a USB stick or the Store: the zip goes to /data/local/tmp, then NEMESIS's
+# queue installs it (`nemesis queue add`), run through a non-SUID copy of nemesis for full root.
+set -euo pipefail
+
+REPO=${CCNC_FORK:-joshuaauger/ccnc-gen5w}
+PKG=ccnc.gen5w
+run=${usage_run:-}
+force=${usage_force:-false}
+
+nd() { adb shell "/data/local/tmp/nemesis-d root -c '$1'" | tr -d '\r'; }
+
+adb get-state >/dev/null 2>&1 || { echo "car not connected over adb (USB ADB on in NEMESIS, adapter chain plugged in)"; exit 1; }
+
+if [ -z "$run" ]; then
+  run=$(gh run list -R "$REPO" -w "test build" -s success -L 1 --json databaseId -q '.[0].databaseId')
+fi
+[ -n "$run" ] || { echo "no successful test build on $REPO"; exit 1; }
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "downloading run $run from $REPO"
+gh run download "$run" -R "$REPO" -D "$tmp"
+dir=$(ls -d "$tmp"/*/ | head -1)
+(cd "$dir" && shasum -a 256 -c ./*.sha256)
+zip=$(ls "$dir"/*-nemesis-package.zip)
+name=$(basename "$zip")
+new=${name#"$PKG"-}; new=${new%-nemesis-package.zip}
+
+adb shell 'ls /data/local/tmp/nemesis-d >/dev/null 2>&1 || cp /system/xbin/nemesis /data/local/tmp/nemesis-d; chmod 755 /data/local/tmp/nemesis-d'
+have=$(nd "/system/xbin/nemesis pkg-list" | awk -F'|' -v p="$PKG" '$1 == p {print $5}')
+echo "car has ${have:-nothing}, build is $new"
+if [ -n "$have" ] && [ "$force" != "true" ]; then
+  newest=$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -1)
+  if [ "$have" = "$new" ] || [ "$newest" = "$have" ]; then
+    echo "the car already has $have; nothing to do (--force to install anyway)"
+    exit 0
+  fi
+fi
+
+adb push "$zip" "/data/local/tmp/$name" | tail -1
+nd "/system/xbin/nemesis queue add --move /data/local/tmp/$name"
+
+for _ in $(seq 1 36); do
+  q=$(nd "/system/xbin/nemesis queue list")
+  case "$q" in *running*) sleep 5 ;; *) break ;; esac
+done
+echo "queue: ${q:-empty}"
+nd "/system/xbin/nemesis pkg-list" | awk -F'|' -v p="$PKG" '$1 == p {print "installed: " $1 " " $5}'
+case "$q" in *reboot*) echo "NEMESIS asked for a restart: the car shows Restart Now / Later (Later is fine for app-only changes)." ;; esac

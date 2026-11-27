@@ -12,6 +12,7 @@ on:
         default: ''
   push:
     branches: ['test/**']
+    paths-ignore: ['.mise/**']
 
 permissions:
   contents: read
