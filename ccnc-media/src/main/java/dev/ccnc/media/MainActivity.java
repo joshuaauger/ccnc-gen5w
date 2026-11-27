@@ -142,11 +142,32 @@ public final class MainActivity extends Activity implements Media.Source.Listene
         }
     }
 
-    /** com.hkmc.mode.ModeManager.changeMode(Integer), by reflection; false if it isn't there or said no. */
+    /**
+     * Opens a source through the system mode service, as the stock home does (Launcher_WP3 calls launchModeByWidget
+     * and launchMode, never changeMode): the service starts the source's app itself. changeMode alone is refused
+     * for an app without audio focus ("Package(dev.ccnc.media) does not have audioFocus", CEEV.CAN 260903), so
+     * it's only the last try. launchMode* return nothing: no exception counts as done.
+     */
     private boolean changeMode(int mode) {
+        Object mm;
+        Class<?> c;
         try {
-            Class<?> c = Class.forName("com.hkmc.mode.ModeManager");
-            Object mm = c.getConstructor(android.content.Context.class).newInstance(this);
+            c = Class.forName("com.hkmc.mode.ModeManager");
+            mm = c.getConstructor(android.content.Context.class).newInstance(this);
+        } catch (Throwable t) {
+            android.util.Log.w("ccncMedia", "no ModeManager", t);
+            return false;
+        }
+        for (String m : new String[]{"launchModeByWidget", "launchMode"}) {
+            try {
+                c.getMethod(m, int.class, boolean.class).invoke(mm, mode, false);
+                android.util.Log.i("ccncMedia", m + "(" + mode + ", false) sent");
+                return true;
+            } catch (Throwable t) {
+                android.util.Log.w("ccncMedia", m + "(" + mode + ") failed", t);
+            }
+        }
+        try {
             Object ok = c.getMethod("changeMode", Integer.class).invoke(mm, Integer.valueOf(mode));
             android.util.Log.i("ccncMedia", "changeMode(" + mode + ") = " + ok);
             return Boolean.TRUE.equals(ok);

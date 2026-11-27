@@ -158,6 +158,7 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
      */
     @Override public void command(final int keyCode) {
         RemoteMedia.Fallback key = new RemoteMedia.Fallback() { @Override public void run() { mediaKey(keyCode); } };
+        if ("Bluetooth Audio".equals(state.source) && carKey(keyCode)) return;
         if (RemoteMedia.handles(state.source)) {
             if (remote == null) remote = new RemoteMedia(ctx);
             int code = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ? RemoteMedia.NEXT
@@ -166,6 +167,29 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
             if (remote.command(state.source, code, key)) return;
         }
         key.run();
+    }
+
+    /**
+     * Bluetooth audio follows the car's own keys, not the media keys: the wheel's seek buttons are
+     * KEYCODE_CHANNEL_UP (previous) / CHANNEL_DOWN (next) and MUTE toggles play/pause; the Bluetooth app turns
+     * them into AVRCP (0x4c / 0x4b / 0x44-0x46). Seen on an Ioniq 6 (CEEV.CAN 260903), with the physical keys
+     * and with the same keys generated over adb. Its MusicService isn't exported, so the keys are the way in:
+     * ModeManager.generateKeyEvent asks the system mode service to produce one. False if it isn't there.
+     */
+    private boolean carKey(int keyCode) {
+        int k = keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ? KeyEvent.KEYCODE_CHANNEL_DOWN
+                : keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS ? KeyEvent.KEYCODE_CHANNEL_UP
+                : KeyEvent.KEYCODE_MUTE;
+        try {
+            Class<?> c = Class.forName("com.hkmc.mode.ModeManager");
+            Object mm = c.getConstructor(Context.class).newInstance(ctx);
+            c.getMethod("generateKeyEvent", int.class, boolean.class).invoke(mm, k, false);
+            Log.i(TAG, "SENT ModeManager.generateKeyEvent(" + KeyEvent.keyCodeToString(k) + ", false) for Bluetooth Audio");
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "generateKeyEvent(" + k + ") failed; media key instead", t);
+            return false;
+        }
     }
 
     private void mediaKey(int keyCode) {
