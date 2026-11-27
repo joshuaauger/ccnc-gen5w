@@ -1,5 +1,6 @@
 package dev.ccnc.climate;
 
+import android.content.Context;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.Parcel;
@@ -8,33 +9,39 @@ import android.util.Log;
 import java.lang.reflect.Method;
 
 /**
- * Seat heat/vent and steering-wheel heat through the HKMC USM service ("com.hkmc.usm", AIDL
- * com.hkmc.usm.IUSMService), exactly as the stock climate app does (deodexed automotive.odex and
- * HKMC_Climate.odex). Seat state values (SEAT_STATES): 2 off, 3/4/5 vent low/mid/high, 6/7/8 heat low/mid/high.
- * Writes: setFrontSeatHeatDrvStep/AstStep, setRearSeatHeatLeftStep/RightStep take that state value; the
- * wheel warmer is pressed with 1 then released with 0 (setSWRC_SteeringwheelWarmerSet). Log tag: ccncUsm.
+ * Seat heat/vent and steering-wheel heat. Reads and seat writes go through the framework's own
+ * com.hkmc.usm.USMManager, by method name (reflection): its Binder proxy carries this build's transaction
+ * numbers. Hard-coded IUSMService numbers were off by one or two on CEEV.CAN 260903 (seen on an Ioniq 6:
+ * the driver seat write landed on setSWRC_SteeringwheelWarmerSet, the wheel press on
+ * setAssistance_BlindSpotSafetyWarningSound). A method this build doesn't have reads -1 and writes nothing.
+ *
+ * <p>Seat state values (SEAT_STATES): 2 off, 3/4/5 vent low/mid/high, 6/7/8 heat low/mid/high; the setters
+ * take that value (the same steps HMG-API's seat_heat sends). The steering wheel goes through
+ * VRManager.set_StrgWhlHeated_Cmd_AVN(1 on / 0 off), the voice-command path (HMG-API's wheel_heat, tested on
+ * a car), not the USM warmer "press". Log tag: ccncUsm.
  */
 final class Usm {
     static final String TAG = "ccncUsm";
     private static final String IFACE = "com.hkmc.usm.IUSMService";
     private static final String LIFACE = "com.hkmc.usm.IUSMListener";
 
+    /** IUSMService.addListener and the IUSMListener callbacks: the same on 250818 and 260903 (Stub constants). */
     static final int T_ADD_LISTENER = 0x1;
-    static final int G_DRV_OPT = 0x243, G_AST_OPT = 0x244, G_DRV = 0x245, G_AST = 0x246,
-            G_RL_OPT = 0x211, G_RR_OPT = 0x212, G_RL = 0x213, G_RR = 0x214,
-            G_SW_OPT = 0x23f, G_SW_INF = 0x240, G_SW_STEP1 = 0x241, G_SW_STEP2 = 0x242;
-    static final int S_DRV = 0xd4, S_AST = 0xd5, S_RL = 0xba, S_RR = 0xbb, S_SW = 0xd3;
     static final int L_REAR = 0x18, L_SWRC = 0x20, L_FRONT = 0x21;
 
     interface Events { void onSeatEvent(String what); }
 
+    private final Context ctx;
     private IBinder svc;
+    private Object mgr, vr;
     Events events;
     long lastWrite;
 
-    // raw readings
+    // raw readings, -1 = not read
     int drvOpt = -1, astOpt = -1, rlOpt = -1, rrOpt = -1, drv = -1, ast = -1, rl = -1, rr = -1,
             swOpt = -1, swInf = -1, swStep1 = -1, swStep2 = -1;
+
+    Usm(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
     private final Binder listener = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
@@ -55,6 +62,7 @@ final class Usm {
         }
     };
 
+    /** The raw IUSMService binder, only for addListener (the listener half stays raw: its codes match). */
     boolean connect() {
         if (svc != null) return true;
         try {
@@ -87,39 +95,75 @@ final class Usm {
         } finally { d.recycle(); r.recycle(); }
     }
 
-    private int get(int code) {
-        Parcel d = Parcel.obtain(), r = Parcel.obtain();
-        try {
-            d.writeInterfaceToken(IFACE);
-            svc.transact(code, d, r, 0);
-            r.readException();
-            return r.readInt();
-        } catch (Throwable t) {
-            return -1;
-        } finally { d.recycle(); r.recycle(); }
+    private Object usm() {
+        if (mgr == null) {
+            try {
+                mgr = Class.forName("com.hkmc.usm.USMManager").getConstructor(Context.class).newInstance(ctx);
+            } catch (Throwable t) {
+                Log.w(TAG, "USMManager unavailable", t);
+            }
+        }
+        return mgr;
     }
 
-    private boolean set(int code, int v) {
-        Parcel d = Parcel.obtain(), r = Parcel.obtain();
+    private Object vr() {
+        if (vr == null) {
+            try {
+                vr = Class.forName("com.hkmc.vr.VRManager").getConstructor(Context.class).newInstance(ctx);
+            } catch (Throwable t) {
+                Log.w(TAG, "VRManager unavailable", t);
+            }
+        }
+        return vr;
+    }
+
+    /** USMManager.<getter>() by name; -1 when the manager or the method isn't there or the call fails. */
+    private int get(String getter) {
+        Object m = usm();
+        if (m == null) return -1;
         try {
-            d.writeInterfaceToken(IFACE);
-            d.writeInt(v);
+            return ((Number) m.getClass().getMethod(getter).invoke(m)).intValue();
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** <manager>.<setter>(int) by name. False (nothing sent) when it isn't there. */
+    private boolean set(Object m, String setter, int v) {
+        if (m == null) return false;
+        Method s;
+        try {
+            s = m.getClass().getMethod(setter, int.class);
+        } catch (Throwable t) {
+            Log.w(TAG, "no " + setter + " on this build: nothing sent");
+            return false;
+        }
+        try {
             lastWrite = System.currentTimeMillis();
-            svc.transact(code, d, r, 0);
-            r.readException();
-            Log.i(TAG, "SENT usm 0x" + Integer.toHexString(code) + "(" + v + ")");
+            s.invoke(m, v);
+            Log.i(TAG, "SENT " + m.getClass().getSimpleName() + "." + setter + "(" + v + ")");
             return true;
         } catch (Throwable t) {
-            Log.w(TAG, "write refused", t);
+            Log.w(TAG, setter + " refused", t);
             return false;
-        } finally { d.recycle(); r.recycle(); }
+        }
+    }
+
+    /** True when this build has the setter, so the screen can offer the control. */
+    boolean has(String setter) {
+        Object m = setter.endsWith("_Cmd_AVN") ? vr() : usm();
+        if (m == null) return false;
+        try { m.getClass().getMethod(setter, int.class); return true; } catch (Throwable t) { return false; }
     }
 
     /** Re-read everything; logs changes (grep ccncUsm). */
     void read() {
-        if (!connect()) return;
-        int[] n = {get(G_DRV_OPT), get(G_AST_OPT), get(G_RL_OPT), get(G_RR_OPT), get(G_DRV), get(G_AST), get(G_RL), get(G_RR),
-                get(G_SW_OPT), get(G_SW_INF), get(G_SW_STEP1), get(G_SW_STEP2)};
+        int[] n = {get("getFrontSeatHeat_DrvOption"), get("getFrontSeatHeat_AstOption"),
+                get("getRearSeatHeat_LeftOption"), get("getRearSeatHeat_RightOption"),
+                get("getFrontSeatHeat_DrvState"), get("getFrontSeatHeat_AstState"),
+                get("getRearSeatHeat_LeftState"), get("getRearSeatHeat_RightState"),
+                get("getSWRC_SteeringwheelHeatingOpt"), get("getSWRC_SteeringwheelHeatingSWInf"),
+                get("getSWRC_SteeringwheelHeatIndStep1"), get("getSWRC_SteeringwheelHeatIndStep2")};
         int[] o = {drvOpt, astOpt, rlOpt, rrOpt, drv, ast, rl, rr, swOpt, swInf, swStep1, swStep2};
         boolean ch = false;
         for (int i = 0; i < n.length; i++) if (n[i] != o[i]) ch = true;
@@ -130,18 +174,13 @@ final class Usm {
                 + " swStep1=" + swStep1 + " swStep2=" + swStep2);
     }
 
-    boolean setDriver(int state) { return connect() && set(S_DRV, state); }
-    boolean setPassenger(int state) { return connect() && set(S_AST, state); }
-    boolean setRearLeft(int state) { return connect() && set(S_RL, state); }
-    boolean setRearRight(int state) { return connect() && set(S_RR, state); }
+    boolean setDriver(int state) { return set(usm(), "setFrontSeatHeatDrvStep", state); }
+    boolean setPassenger(int state) { return set(usm(), "setFrontSeatHeatAstStep", state); }
+    boolean setRearLeft(int state) { return set(usm(), "setRearSeatHeatLeftStep", state); }
+    boolean setRearRight(int state) { return set(usm(), "setRearSeatHeatRightStep", state); }
 
-    /** Press (1) and release (0), like the stock wheel button. */
-    boolean pressWheel() {
-        if (!connect()) return false;
-        boolean a = set(S_SW, 1);
-        try { Thread.sleep(150); } catch (InterruptedException ignored) { }
-        return set(S_SW, 0) && a;
-    }
+    /** Steering-wheel heat on or off, as the voice command does. */
+    boolean setWheel(boolean on) { return set(vr(), "set_StrgWhlHeated_Cmd_AVN", on ? 1 : 0); }
 
     /** Wheel heat is available when HeatingOpt == 1 and SWInf == 1; on when IndStep2 == 1 (stock mV / mU). */
     boolean wheelAvailable() { return swOpt == 1 && swInf == 1; }

@@ -461,13 +461,13 @@ final class ClimateView extends View {
         hit(grow(back, 12f), false, new Runnable() { @Override public void run() { cb.onBack(); } });
 
         toggle(c, mx(172f, 220f), 637f, "AUTO", s.auto && s.power, new Runnable() { @Override public void run() {
-            s.auto = !s.auto; s.power = true; if (s.auto) s.blower = Math.max(1, s.blower); } });
+            s.autoPress++; s.auto = true; s.power = true; s.blower = Math.max(1, s.blower); } });
 
         boolean off = !s.power || (s.blower == 0 && !s.auto);
         float ofx = mx(444f, 220f);
         RectF offBox = box(ofx, 637f, 220f, 86f);
         label(c, "OFF", ofx + 110f, 620f + 35f + 23.5f, 30f, Palette.TEXT, Fonts.REGULAR);
-        hit(offBox, true, new Runnable() { @Override public void run() { s.auto = false; s.blower = 0; } });
+        hit(offBox, true, new Runnable() { @Override public void run() { s.auto = false; s.blower = 0; s.power = false; } });
 
         // Seats: opens the seat popup (rear seats and wheel included).
         float sx = mx(760f, 220f);

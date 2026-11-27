@@ -26,9 +26,9 @@ final class SeatOverlay implements Climate.Source.Listener, ClimateView.Callback
 
     private final Context app;
     private final WindowManager wm;
-    private final DatcSource datc = new DatcSource();
+    private final DatcSource datc;
     private final ClimateView view;
-    private Climate.Source source = datc;
+    private Climate.Source source;
     private Climate.State state = new Climate.State();
     private Climate.State vehicleState;
     private boolean control;
@@ -36,6 +36,8 @@ final class SeatOverlay implements Climate.Source.Listener, ClimateView.Callback
 
     private SeatOverlay(Context app) {
         this.app = app;
+        datc = new DatcSource(app);
+        source = datc;
         dev.ccnc.common.Themes.apply(app); // shared ccNC theme, as MainActivity does
         wm = (WindowManager) app.getSystemService(Context.WINDOW_SERVICE);
         view = new ClimateView(app, this, true);

@@ -102,7 +102,9 @@ final class DatcSource implements Climate.Source {
     private void work(Runnable r) { android.os.Handler w = worker; if (w != null) w.post(r); }
     private final java.util.HashMap<Integer, Integer> raw = new java.util.HashMap<Integer, Integer>();
     private boolean frontControl;
-    final Usm usm = new Usm();
+    final Usm usm;
+
+    DatcSource(android.content.Context c) { usm = new Usm(c); }
     private static final String CAL = "ccncCal";
     private int[] lastStatus = new int[0];
 
@@ -206,11 +208,11 @@ final class DatcSource implements Climate.Source {
             usm.setRearLeft(to.rearLeftHeat > 0 ? Usm.stateOf(true, to.rearLeftHeat) : Usm.stateOf(false, to.rearLeftVent));
         if (from.rearRightHeat != to.rearRightHeat || from.rearRightVent != to.rearRightVent)
             usm.setRearRight(to.rearRightHeat > 0 ? Usm.stateOf(true, to.rearRightHeat) : Usm.stateOf(false, to.rearRightVent));
-        if (from.wheelHeat != to.wheelHeat) {
-            usm.pressWheel(); // a toggle: press 1, release 0 (on the worker thread, like every write)
-        }
+        if (from.wheelHeat != to.wheelHeat) usm.setWheel(to.wheelHeat);
         if (!frontControl) return;
-        if (from.auto != to.auto) control(C_AUTO, to.auto ? 1 : 0);
+        // HU_DATC_AutoSet is a press, like the car's AUTO button: on from manual, the next AUTO level when already
+        // on (AutoStep 2-4 on an Ioniq 6). 0 means "not pressed", so there's no "AUTO off": the fan or OFF leaves AUTO.
+        if (from.autoPress != to.autoPress) control(C_AUTO, 1);
         if (from.ac != to.ac) control(C_AC, to.ac ? 1 : 0);
         if (from.recirculated != to.recirculated) control(C_INTAKE, to.recirculated ? 1 : 0);
         if (from.frontDefrost != to.frontDefrost) control(C_FRONT_DEFOG, to.frontDefrost ? 1 : 0);
@@ -218,7 +220,9 @@ final class DatcSource implements Climate.Source {
         // The stock fan control only accepts 2..9 for its 8 steps (BlowerGraphView: "only able to set (2~9)").
         if (from.blower != to.blower && to.blower >= 1) control(C_BLOWER_LEVEL, to.blower + 1);
         if (from.ccMode != to.ccMode && to.ccMode > 0) control(C_BLOWER_MODE, to.ccMode);
-        if (!to.power && from.power) control(C_OFF_REQ, 1);
+        // 0x33 is HU_DATC_MainBlower in DATCService's table (CEEV.CAN 260903): the fan to 0, which is what the car's
+        // own fan-down-to-off does (OpSts 2). 0 is right whether the case passes the value through or not.
+        if (!to.power && from.power) control(C_OFF_REQ, 0);
         int dr = Math.round((to.driverTemp - from.driverTemp) / 0.5f);
         for (int i = 0; i < Math.min(Math.abs(dr), 8); i++) control(C_TEMP_DR_UPDN, dr > 0 ? 1 : 2);
         int ps = Math.round((to.passengerTemp - from.passengerTemp) / 0.5f);

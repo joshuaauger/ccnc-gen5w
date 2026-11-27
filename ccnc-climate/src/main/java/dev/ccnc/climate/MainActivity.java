@@ -32,7 +32,7 @@ public final class MainActivity extends Activity implements Climate.Source.Liste
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         dev.ccnc.common.Themes.apply(this); // shared ccNC theme
-        datc = new DatcSource();
+        datc = new DatcSource(this);
         source = datc;
         control = getSharedPreferences("climate", MODE_PRIVATE).getBoolean("vehicle_control", true);
 

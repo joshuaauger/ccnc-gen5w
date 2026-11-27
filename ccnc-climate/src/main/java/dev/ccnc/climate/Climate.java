@@ -19,6 +19,8 @@ final class Climate {
         boolean dual;
         boolean power = true;
         boolean auto;
+        /** AUTO presses on the screen (sent as HU_DATC_AutoSet 1 each): AUTO is a button on the car, not a switch. */
+        int autoPress;
         int blower = 3; // 1..8 (0 = off when not AUTO)
         static final int MODE_FACE = 0, MODE_FACE_FEET = 1, MODE_FEET = 2, MODE_FEET_DEFOG = 3, MODE_DEFOG = 4;
         int mode = MODE_FACE;
