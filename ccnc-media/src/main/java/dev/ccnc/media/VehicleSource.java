@@ -72,7 +72,10 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
         if (src == null) return;
         Bundle x = i.getExtras();
         Log.i(TAG, "feed " + i.getAction() + " " + (x == null ? "{}" : keysOf(x)));
-        if (src != null && !src.equals(state.source)) { state.source = src; state.art = null; state.title = null; state.artist = null; state.album = null; }
+        if (src != null && !src.equals(state.source)) {
+            state.source = src; state.art = null; state.title = null; state.artist = null; state.album = null;
+            timeInMs = null;   // each source has its own unit
+        }
         // The stock sources send a placeholder ("Apple CarPlay is running...") with valid_media=false when no track is known.
         if (i.hasExtra("valid_media") && !i.getBooleanExtra("valid_media", true)) {
             state.valid = false;
@@ -83,12 +86,21 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
             return;
         }
         if (i.hasExtra("valid_media")) state.valid = true;
-        if (i.hasExtra("filename")) state.title = i.getStringExtra("filename");
+        if (i.hasExtra("filename")) {
+            String t = i.getStringExtra("filename");
+            // A new track: the old one's time played (and length, until the new one's arrives) mustn't show on it.
+            if (t != null && !t.equals(state.title)) { state.positionMs = 0; state.durationMs = 0; }
+            state.title = t;
+        }
         if (i.hasExtra("artist_name")) { String ar = i.getStringExtra("artist_name"); int b = ar == null ? -1 : ar.indexOf('\u2022'); if (b >= 0) ar = ar.substring(0, b); state.artist = ar == null ? null : ar.trim(); }
         if (i.hasExtra("album_name")) state.album = i.getStringExtra("album_name");
         if (i.hasExtra("bluetooth_device_name")) state.album = i.getStringExtra("bluetooth_device_name");
-        if (i.hasExtra("audio_total_time")) state.durationMs = ms(i.getLongExtra("audio_total_time", 0));
-        if (i.hasExtra("audio_current_time")) state.positionMs = ms(i.getLongExtra("audio_current_time", 0));
+        if (i.hasExtra("audio_total_time")) {
+            long total = i.getLongExtra("audio_total_time", 0);
+            if (total > 0) timeInMs = total >= 20000;   // a track's length decides the feed's unit
+            state.durationMs = toMs(total);
+        }
+        if (i.hasExtra("audio_current_time")) state.positionMs = toMs(i.getLongExtra("audio_current_time", 0));
         if (i.hasExtra("playstate")) state.playing = i.getIntExtra("playstate", 1) == 1;
         byte[] art = i.getByteArrayExtra("artwork_raw_image");
         if (art != null && art.length > 0) {
@@ -99,8 +111,19 @@ final class VehicleSource implements Media.Source, RemoteController.OnClientUpda
         emit();
     }
 
-    /** Times are seconds or milliseconds depending on the source; nothing real is under 20 s long in ms. */
-    private static long ms(long t) { return t > 0 && t < 20000 ? t * 1000 : t; }
+    /**
+     * Times are seconds or milliseconds depending on the source. The unit comes from the track's length (no track
+     * is under 20 s long in ms, or over 5.5 hours in s), and the time played uses the same unit: judging the time
+     * played on its own read the first 20 s of every track as seconds (Bluetooth sends ms: 3000 showed as 50 min).
+     * Null until a length has been seen; then the old guess.
+     */
+    private Boolean timeInMs;
+
+    private long toMs(long t) {
+        if (t <= 0) return 0;
+        if (timeInMs != null) return timeInMs ? t : t * 1000;
+        return t < 20000 ? t * 1000 : t;
+    }
 
     private static String keysOf(Bundle b) {
         StringBuilder sb = new StringBuilder();
