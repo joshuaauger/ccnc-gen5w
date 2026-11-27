@@ -158,6 +158,9 @@ final class Curated {
             "com.hkmc.telematics.service.apps.climate/.activities.SeatHeatVentPopup",
             "com.hkmc.daudio.app.ev3/.drivemode.DriveModeVCUCheckActivity",
             "com.mobis.system/.MicomSystemPopup",
+            // Bluetooth Audio's screen isn't exported: only the system-uid stock home may start it, so its card
+            // could never open. ccNC Media's Bluetooth tile switches the source and shows its own player instead.
+            "com.daudio.av.app.btaudio.ui/.BtMusicMainActivity",
             "com.mobis.voicehandler/.MainActivity",
             "com.hkmc.mediazen.siri/.MainActivity"));
 
